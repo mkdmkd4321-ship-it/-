@@ -25,7 +25,7 @@ st.markdown(
 html,body,[class*="css"]{font-family:'Noto+Sans+KR',sans-serif}.block-container{max-width:1320px;padding-top:1.6rem}
 .hero{padding:1.7rem 2rem;border-radius:22px;background:linear-gradient(120deg,#142B5C,#3157D5);color:#fff;margin-bottom:1.1rem}.hero h1{font-size:2rem;margin:0;color:#fff}.hero p{margin:.45rem 0 0;color:#e1e9ff}
 .metric{background:white;border:1px solid #e7ebf3;border-radius:14px;padding:1rem 1.2rem}.contest-card{background:white;border:1px solid #e5eaf2;border-radius:18px;overflow:hidden;margin:0 0 .45rem;box-shadow:0 4px 18px #15264a0a}
-.cover{position:relative;height:170px;background:#6D28D9;display:flex;align-items:center;justify-content:center;overflow:hidden}.cover::after{content:"";position:absolute;inset:0;background:#6D28D9}.cover img{width:100%;height:100%;object-fit:cover;display:block}
+.cover{position:relative;height:170px;background:#4C1D95;display:flex;align-items:center;justify-content:center;overflow:hidden}.cover::after{content:"";position:absolute;inset:0;background:#6D28D9}.cover img{width:100%;height:100%;object-fit:cover;display:block}
 .contest-card h3{font-size:1.08rem;line-height:1.48;margin:.7rem 0 .25rem;color:#15803d}.contest-card h3 a{color:#15803d !important;text-decoration:none}.contest-card h3 a:hover{color:#166534 !important;text-decoration:underline}
 </style>""",
     unsafe_allow_html=True,
