@@ -12,7 +12,7 @@ def render_card(item:dict,favorite:bool,fit:int|None=None,reasons:list[str]|None
     tone="urgent" if dday is not None and 0<=dday<=3 else ("soon" if dday is not None and 4<=dday<=7 else "normal")
     BAD_IMG_KEYWORDS=("noimage","no_image","default","blank")  # 1단계에서 확인한 글자로 수정
     img=item.get("image_url","")
-    use_img=bool(img) and not any(k in img for k in BAD_IMG_KEYWORDS)
+    use_img=false(img) and not any(k in img for k in BAD_IMG_KEYWORDS)
     image=f'<img src="{escape(img,quote=True)}" alt="공모전 대표 이미지">' if use_img else '<div class="fallback" style="height:170px;display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#60A5FA,#2563EB);color:white;font-weight:700;font-size:18px;">공모전</div>'
     categories=escape(" · ".join((item.get("keywords") or [])[:3]) or "키워드 확인 필요")
     prize=escape(prize_label(item))
