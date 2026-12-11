@@ -10,7 +10,10 @@ def render_card(item:dict,favorite:bool,fit:int|None=None,reasons:list[str]|None
     deadline=item.get("deadline",""); parsed_deadline=safe_date(deadline); dday=(parsed_deadline-datetime.now(ZoneInfo("Asia/Seoul")).date()).days if parsed_deadline else None
     label="마감일 확인 필요" if dday is None else ("마감" if dday<0 else f"D-{dday}")
     tone="urgent" if dday is not None and 0<=dday<=3 else ("soon" if dday is not None and 4<=dday<=7 else "normal")
-    img=item.get("image_url",""); image=f'<img src="{escape(img,quote=True)}" alt="공모전 대표 이미지">' if img else '<div class="fallback">공모전</div>'
+    BAD_IMG_KEYWORDS=("noimage","no_image","default","blank")  # 1단계에서 확인한 글자로 수정
+    img=item.get("image_url","")
+    use_img=bool(img) and not any(k in img for k in BAD_IMG_KEYWORDS)
+    image=f'<img src="{escape(img,quote=True)}" alt="공모전 대표 이미지">' if use_img else '<div class="fallback" style="height:170px;display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#60A5FA,#2563EB);color:white;font-weight:700;font-size:18px;">공모전</div>'
     categories=escape(" · ".join((item.get("keywords") or [])[:3]) or "키워드 확인 필요")
     prize=escape(prize_label(item))
     score_html=f'<p class="match">추천 적합도 {fit}점</p>' if fit is not None else ""; why_html=f'<p class="why">{escape(" · ".join(reasons or []))}</p>' if reasons else ""
