@@ -13,6 +13,19 @@ from services.recommendation import score
 from services.storage import read
 
 st.set_page_config(page_title="나만의 공모전",page_icon="🎯",layout="wide",initial_sidebar_state="expanded")
+import streamlit as st
+
+st.markdown(
+    """
+    <style>
+    img {
+        filter: grayscale(100%);
+        border-radius: 10px;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
 st.markdown('''<style>
 @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700;800&display=swap');
 html,body,[class*="css"]{font-family:'Noto Sans KR',sans-serif}.block-container{max-width:1320px;padding-top:1.6rem}
