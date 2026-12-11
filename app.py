@@ -22,10 +22,10 @@ st.set_page_config(
 st.markdown(
     """<style>
 @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700;800&display=swap');
-html,body,[class*="css"]{font-family:'Noto Sans KR',sans-serif}.block-container{max-width:1320px;padding-top:1.6rem}
+html,body,[class*="css"]{font-family:'Noto+Sans+KR',sans-serif}.block-container{max-width:1320px;padding-top:1.6rem}
 .hero{padding:1.7rem 2rem;border-radius:22px;background:linear-gradient(120deg,#142B5C,#3157D5);color:#fff;margin-bottom:1.1rem}.hero h1{font-size:2rem;margin:0;color:#fff}.hero p{margin:.45rem 0 0;color:#e1e9ff}
 .metric{background:white;border:1px solid #e7ebf3;border-radius:14px;padding:1rem 1.2rem}.contest-card{background:white;border:1px solid #e5eaf2;border-radius:18px;overflow:hidden;margin:0 0 .45rem;box-shadow:0 4px 18px #15264a0a}
-.cover{height:170px;background:#eef2f8;display:flex;align-items:center;justify-content:center;overflow:hidden}.cover{display:none !important;}
+.cover{position:relative;height:170px;background:#334155;display:flex;align-items:center;justify-content:center;overflow:hidden}.cover::after{content:"";position:absolute;inset:0;background:#334155}.cover img{width:100%;height:100%;object-fit:cover;display:block}.fallback{color:#8290a8;font-weight:700;font-size:1.2rem}.card-content{padding:1rem}.topline{display:flex;align-items:center;justify-content:space-between;gap:.5rem}.pill{font-size:.72rem;background:#edf2ff;color:#3157d5;padding:.3rem .55rem;border-radius:99px}.dday{font-weight:800}.urgent{color:#d9363e}.soon{color:#e58a1c}.normal{color:#3157d5}
 .contest-card h3{font-size:1.08rem;line-height:1.48;margin:.7rem 0 .25rem;color:#14213d}.host,.meta,.why{font-size:.82rem;color:#69758a;margin:.28rem 0}.match{font-weight:700;color:#3157d5;margin:.45rem 0}.stButton>button,.stLinkButton>a{border-radius:10px}.stTabs [data-baseweb="tab"]{font-weight:650}
 </style>""",
     unsafe_allow_html=True,
@@ -251,23 +251,3 @@ with tab_help:
     if st.button("최신 저장 데이터 다시 불러오기"):
         st.session_state.data_cache = _read_latest()
         st.rerun()
-    uploaded=st.file_uploader("저장한 즐겨찾기 JSON 불러오기",type=["json"],key="favorite_upload")
-    if uploaded and st.button("즐겨찾기 복원",key="restore_favorites"):
-        try:
-            saved=json.loads(uploaded.getvalue().decode("utf-8")); known={x["id"] for x in items}
-            restored={row.get("id") for row in saved if isinstance(row,dict) and row.get("id") in known}
-            st.session_state.favorites=sorted(restored); st.success(f"현재 목록과 일치하는 즐겨찾기 {len(restored)}건을 불러왔습니다."); st.rerun()
-        except (UnicodeDecodeError,json.JSONDecodeError,AttributeError): st.error("올바른 즐겨찾기 JSON 파일을 선택해 주세요.")
-with tab_analytics:
-    scope=st.radio("분석 범위",["전체 데이터","현재 필터 결과"],horizontal=True); show_analytics(filter_items(items) if scope=="현재 필터 결과" else items)
-with tab_help:
-    st.markdown("""### 이용 안내
-- 공모전 정보는 수집 대상 사이트의 원문을 바탕으로 합니다. 신청 전에 주최기관의 공식 공고를 확인하세요.
-- 공식 공고 링크를 확인하지 못하면 출처 사이트 상세페이지를 안내합니다.
-- 관심 분야와 전공 태그는 자동 추론이며 참가 자격을 뜻하지 않습니다.
-- 데이터는 GitHub Actions가 저장소 JSON을 갱신한 뒤 업데이트됩니다. 예약은 지연될 수 있습니다.
-- 즐겨찾기는 로그인 없이 세션에 유지되며 재접속 시 사라질 수 있습니다. 내려받기 기능을 이용하세요.
-- 분석은 현재 수집된 공모전의 분포이며 시장 전체 통계가 아닙니다.
-""")
-    if st.button("최신 저장 데이터 다시 불러오기"):
-        st.session_state.data_cache=_read_latest(); st.rerun()
