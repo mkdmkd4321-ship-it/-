@@ -26,7 +26,7 @@ html,body,[class*="css"]{font-family:'Noto+Sans+KR',sans-serif}.block-container{
 .hero{padding:1.7rem 2rem;border-radius:22px;background:linear-gradient(120deg,#142B5C,#3157D5);color:#fff;margin-bottom:1.1rem}.hero h1{font-size:2rem;margin:0;color:#fff}.hero p{margin:.45rem 0 0;color:#e1e9ff}
 .metric{background:white;border:1px solid #e7ebf3;border-radius:14px;padding:1rem 1.2rem}.contest-card{background:white;border:1px solid #e5eaf2;border-radius:18px;overflow:hidden;margin:0 0 .45rem;box-shadow:0 4px 18px #15264a0a}
 .cover{position:relative;height:170px;background:#334155;display:flex;align-items:center;justify-content:center;overflow:hidden}.cover::after{content:"";position:absolute;inset:0;background:#334155}.cover img{width:100%;height:100%;object-fit:cover;display:block}.fallback{color:#8290a8;font-weight:700;font-size:1.2rem}.card-content{padding:1rem}.topline{display:flex;align-items:center;justify-content:space-between;gap:.5rem}.pill{font-size:.72rem;background:#edf2ff;color:#3157d5;padding:.3rem .55rem;border-radius:99px}.dday{font-weight:800}.urgent{color:#d9363e}.soon{color:#e58a1c}.normal{color:#3157d5}
-.contest-card h3{font-size:1.08rem;line-height:1.48;margin:.7rem 0 .25rem;color:#14213d}.host,.meta,.why{font-size:.82rem;color:#69758a;margin:.28rem 0}.match{font-weight:700;color:#3157d5;margin:.45rem 0}.stButton>button,.stLinkButton>a{border-radius:10px}.stTabs [data-baseweb="tab"]{font-weight:650}
+.contest-card h3{font-size:1.08rem;line-height:1.48;margin:.7rem 0 .25rem;color:#15803d}.contest-card h3 a{color:#15803d !important;text-decoration:none}.contest-card h3 a:hover{color:#166534 !important;text-decoration:underline}
 </style>""",
     unsafe_allow_html=True,
 )
