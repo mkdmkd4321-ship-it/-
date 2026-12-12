@@ -1,5 +1,5 @@
 from __future__ import annotations
-from datetime import date, datetime, timedelta
+from datetime import datetime
 from zoneinfo import ZoneInfo
 import hashlib, json, os
 import pandas as pd
@@ -9,8 +9,9 @@ from config import CATEGORIES, MAJORS, REGIONS
 from components.cards import render_card
 from components.analytics import show as show_analytics
 from services.preprocessing import enrich, normalize_text, safe_date
-from services.recommendation import score
+from services.live import SharedFeed, tokens
 from services.storage import read
+
 
 st.set_page_config(
     page_title="나만의 공모전",
@@ -22,16 +23,20 @@ st.set_page_config(
 st.markdown(
     """<style>
 @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700;800&display=swap');
-html,body,[class*="css"]{font-family:'Noto+Sans+KR',sans-serif}.block-container{max-width:1320px;padding-top:1.6rem}
-.hero{padding:1.7rem 2rem;border-radius:22px;background:linear-gradient(120deg,#142B5C,#3157D5);color:#fff;margin-bottom:1.1rem}.hero h1{font-size:2rem;margin:0;color:#fff}.hero p{margin:.45rem 0 0;color:#e1e9ff}
-.metric{background:white;border:1px solid #e7ebf3;border-radius:14px;padding:1rem 1.2rem}.contest-card{background:white;border:1px solid #e5eaf2;border-radius:18px;overflow:hidden;margin:0 0 .45rem;box-shadow:0 4px 18px #15264a0a}
-.cover{position:relative;height:170px;background:#4C1D95;display:flex;align-items:center;justify-content:center;overflow:hidden}.cover::after{content:"";position:absolute;inset:0;background:#6D28D9}.cover img{width:100%;height:100%;object-fit:cover;display:block}
-.contest-card h3{font-size:1.08rem;line-height:1.48;margin:.7rem 0 .25rem;color:#15803d}.contest-card h3 a{color:#15803d !important;text-decoration:none}.contest-card h3 a:hover{color:#166534 !important;text-decoration:underline}
+html,body,[class*="css"]{font-family:'Noto Sans KR',sans-serif}.block-container{max-width:1380px;padding-top:1.4rem;padding-bottom:3rem}
+.hero{padding:1.7rem 2rem;border-radius:22px;background:linear-gradient(120deg,#142B5C,#3157D5);color:#fff;margin-bottom:1.1rem}.hero h1{font-size:2rem;margin:0;color:#fff}.hero p{margin:.45rem 0 0;color:#e1e9ff;font-size:1rem}
+.metric{background:#fff;border:1px solid #e7ebf3;border-radius:14px;padding:1rem 1.2rem;min-height:82px}.contest-card{background:#fff;border:1px solid #e5eaf2;border-radius:16px;overflow:hidden;margin:0 0 .5rem;box-shadow:0 4px 18px #15264a0a;min-height:465px}
+.cover{height:244px;background:#edf2ff;display:flex;align-items:center;justify-content:center;overflow:hidden}.cover img{width:100%;height:100%;object-fit:cover;display:block;background:linear-gradient(135deg,#edf2ff,#e9e7ff);font-size:0}.fallback{width:100%;height:176px;display:flex;align-items:center;justify-content:center;color:#34446a;font-weight:700;font-size:1.05rem;background:linear-gradient(135deg,#eef2ff,#f5f3ff)}
+.card-content{padding:1rem 1rem 1.1rem}.topline{display:flex;justify-content:space-between;align-items:center;gap:.4rem;min-height:28px}.pill{display:inline-block;max-width:75%;white-space:normal;word-break:keep-all;overflow-wrap:anywhere;background:#eef2ff;color:#3446a3;border-radius:999px;padding:.22rem .62rem;font-size:.75rem;font-weight:700}.dday{white-space:nowrap;border-radius:999px;padding:.22rem .58rem;font-size:.74rem;font-weight:800}.dday.urgent{background:#fff0ed;color:#b42318}.dday.soon{background:#fff7e6;color:#9a5b00}.dday.normal{background:#edf7f0;color:#237443}
+.contest-card h3{font-size:1.02rem;line-height:1.5;margin:.75rem 0 .3rem;color:#18243b;min-height:3.05em;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.contest-card h3 a{color:#18243b !important;text-decoration:none}.contest-card h3 a:hover{color:#3157d5 !important;text-decoration:underline}.host{color:#536179;font-size:.86rem;min-height:1.4em;margin:.25rem 0 .65rem}.meta{font-size:.82rem;color:#46536a;margin:.28rem 0}.match{font-weight:800;color:#3157d5;margin:.55rem 0 .2rem}.why{color:#536179;font-size:.8rem;line-height:1.45;margin:.2rem 0}.stTabs [data-baseweb="tab"]{font-weight:650}.stButton button,.stLinkButton a{border-radius:10px}
+@media(max-width:1100px){div[data-testid="stHorizontalBlock"]{flex-wrap:wrap !important}div[data-testid="stHorizontalBlock"]>div[data-testid="stColumn"]{flex:1 1 45% !important;min-width:160px !important}}
+@media(max-width:700px){.block-container{padding-left:1rem;padding-right:1rem}.hero{padding:1.3rem}.hero h1{font-size:1.55rem}.contest-card{min-height:0}}
 </style>""",
     unsafe_allow_html=True,
 )
 
-def _read_latest():
+@st.cache_data(ttl=240, show_spinner=False)
+def _read_latest(local_version):
     repo = os.getenv("GITHUB_REPOSITORY", "")
     branch = os.getenv("DATA_BRANCH", "main")
     try:
@@ -45,180 +50,203 @@ def _read_latest():
         try:
             response = requests.get(url, timeout=8)
             response.raise_for_status()
-            return response.json()
+            remote = response.json()
+            local = read()
+            if isinstance(remote,dict) and remote.get("items") and (remote.get("updated_at") or "") > (local.get("updated_at") or ""):
+                return remote
         except Exception:
             pass
     return read()
 
-if "data_cache" not in st.session_state:
-    st.session_state.data_cache = _read_latest()
+@st.cache_resource
+def shared_feed(cache_version: str):
+    """Shared feed with a post-collection 60 second cooldown."""
+    return SharedFeed()
+
+# Change this token when the collector implementation changes so a live server
+# replaces a previously cached SharedFeed object instead of keeping old methods.
+feed = shared_feed("both-source-posters-v3")
+state = st.session_state
+now = datetime.now(ZoneInfo("Asia/Seoul")).date()
+
+def visible_rows(payload):
+    rows=[]
+    for row in payload.get("items",[]):
+        if (safe_date(row.get("deadline")) or now) < now or row.get("listing_status") in {"접수마감", "마감", "심사중", "발표완료"}:
+            continue
+        x=enrich(dict(row))
+        x["id"]=hashlib.sha1((x["title"]+"|"+(x.get("deadline") or "")).encode()).hexdigest()[:12]
+        rows.append(x)
+    from collections import Counter
+    ids = Counter(row["id"] for row in rows)
+    for row in rows:
+        if ids[row["id"]] > 1:
+            source_url = next(iter(sorted(row.get("source_urls", {}).values())), "")
+            row["id"] += hashlib.sha1(source_url.encode()).hexdigest()[:12]
+    return rows
+
+def phase_label(row):
+    status = row.get("listing_status")
+    if status == "접수예정":
+        return "접수 예정"
+    if status in {"접수중", "마감임박"}:
+        return "접수 중"
+    start = safe_date(row.get("start_date"))
+    return "시작일 미확인" if not start else "접수 예정" if start > now else "접수 중"
 
 @st.fragment(run_every="5m")
-def check_for_new_snapshot():
-    latest = _read_latest()
-    if latest.get("updated_at") and latest.get("updated_at") != st.session_state.data_cache.get("updated_at"):
-        st.session_state.data_cache = latest
+def sync_remote():
+    before=feed.payload
+    if feed.sync(_read_latest(os.path.getmtime("data/contests.json") if os.path.exists("data/contests.json") else 0)) is not before:
         st.rerun()
 
-check_for_new_snapshot()
-payload = st.session_state.data_cache if isinstance(st.session_state.data_cache, dict) else {"updated_at": "", "items": []}
-items = []
-for x in payload.get("items", []) or []:
-    x = enrich(dict(x))
-    x["id"] = hashlib.sha1((x.get("title", "") + "|" + x.get("deadline", "")).encode()).hexdigest()[:12]
-    items.append(x)
+sync_remote()
+payload=feed.payload
+items=visible_rows(payload)
+active=[x for x in items if phase_label(x) == "접수 중"]
+closing=[x for x in items if safe_date(x.get("deadline")) and (safe_date(x["deadline"])-now).days<=7]
+if "seen_keys" not in state:
+    initial_busy,_,initial_task=feed.status()
+    state.last_job=None if initial_busy else initial_task
+    state.seen_keys={key for x in items for key in tokens(x)}
 
-now = datetime.now(ZoneInfo("Asia/Seoul")).date()
-items = [x for x in items if not safe_date(x.get("deadline")) or safe_date(x.get("deadline")) >= now]
-active = [x for x in items if safe_date(x.get("start_date")) and safe_date(x.get("start_date")) <= now and (not safe_date(x.get("deadline")) or safe_date(x.get("deadline")) >= now)]
-closing = [x for x in items if safe_date(x.get("deadline")) and 0 <= (safe_date(x.get("deadline")) - now).days <= 7]
+st.markdown('<div class="hero"><h1>나만의 공모전</h1><p>콘테스트코리아와 위비티의 공고를 한곳에서 찾아보세요.</p></div>',unsafe_allow_html=True)
+pending=state.get("pending")
+if pending is not None and pending.done():
+    state.pop("pending")
+    state.last_job=pending
+    try:
+        notices=pending.result()
+    except Exception:
+        notices=["새 공고 확인에 실패했습니다. 잠시 후 다시 시도해 주세요."]
+    items=visible_rows(feed.payload)
+    state.fresh={x["id"] for x in items if state.seen_keys.isdisjoint(tokens(x))}
+    state.seen_keys.update(key for x in items for key in tokens(x))
+    state.result=(len(state.fresh),notices)
+    st.rerun()
 
-st.markdown('<div class="hero"><h1>🎯 나만의 공모전</h1><p>나에게 맞는 공모전을 찾는 가장 쉬운 방법 · 여러 출처의 공모전을 한곳에서 비교해 보세요.</p></div>', unsafe_allow_html=True)
-current_time = datetime.now(ZoneInfo("Asia/Seoul"))
-next_check = current_time.replace(second=0, microsecond=0) + timedelta(minutes=15 - current_time.minute % 15)
-st.caption(f"다음 GitHub Actions 점검 예정: {next_check.strftime('%m-%d %H:%M')} KST · 예약은 지연될 수 있습니다.")
-q = st.text_input("공모전 통합 검색", placeholder="제목, 주최 기관, 내용, 키워드를 검색하세요", label_visibility="collapsed", key="search")
-m1, m2, m3, m4 = st.columns(4)
-for col, label, val in [
-    (m1, "검색 가능한 공모전", len(items)),
-    (m2, "현재 접수 중", len(active)),
-    (m3, "7일 이내 마감", len(closing)),
-    (m4, "마지막 업데이트", (payload.get("updated_at") or "정보 없음")[:16].replace("T", " ")),
-]:
-    with col:
-        st.markdown(f'<div class="metric"><div style="color:#77839a;font-size:.82rem">{label}</div><div style="font-size:1.3rem;font-weight:800;margin-top:.2rem">{val}</div></div>', unsafe_allow_html=True)
+running,remaining,job=feed.status()
 
-def reset_filters():
-    for key in ["major", "interests", "location", "status", "participation", "fcat", "fmajor", "fregion", "faud", "fpart", "fstate", "max_days", "prize_only", "include_unknown", "sort", "search", "recommendation_min_score", "fit_only"]:
-        st.session_state.pop(key, None)
-
-with st.sidebar:
-    st.markdown("## 내 조건")
-    major = st.selectbox("전공", ["선택 안 함"] + MAJORS, index=0, key="major")
-    interests = st.multiselect("관심 분야", CATEGORIES, key="interests")
-    location = st.selectbox("선호 지역", ["선택 안 함"] + REGIONS, index=0, key="location")
-    status = st.selectbox("현재 학적", ["선택 안 함", "대학생", "휴학생", "대학원생", "일반인"], key="status")
-    participation = st.selectbox("참가 방식", ["선택 안 함", "개인", "팀"], key="participation")
-    st.checkbox("내 조건에 맞는 공모전만 보기", value=True, key="fit_only")
-    st.slider("최소 적합도", 0, 100, 75, 5, key="recommendation_min_score")
-    st.divider()
-    st.markdown("### 탐색 필터")
-    f_cats = st.multiselect("분야", CATEGORIES, key="fcat")
-    f_majors = st.multiselect("관련 전공", MAJORS, key="fmajor")
-    f_regions = st.multiselect("개최 지역 / 온라인", REGIONS, key="fregion")
-    f_aud = st.multiselect("참가 대상", ["대학생", "휴학생", "대학원생", "일반인"], key="faud")
-    f_part = st.multiselect("개인/팀", ["개인", "팀"], key="fpart")
-    f_state = st.multiselect("접수 상태", ["접수 중", "접수 예정"], key="fstate")
-    max_days = st.slider("마감까지 남은 기간", 1, 180, 180, key="max_days")
-    prize_only = st.checkbox("상금 정보가 있는 공모전만", key="prize_only")
-    include_unknown = st.checkbox("정보 부족 공모전 포함", value=True, key="include_unknown")
-    sort = st.selectbox("정렬", ["추천 적합도 높은 순", "마감 임박 순", "신규 등록 순", "최고 상금 높은 순", "총상금 높은 순", "공모전 제목 순"], key="sort")
-    st.button("필터 초기화", use_container_width=True, on_click=reset_filters)
-
-profile = {
-    "major": "" if major in ("선택 안 함", "전공 무관") else major,
-    "interests": interests,
-    "location": "" if location == "선택 안 함" else location,
-    "status": "" if status in ("선택 안 함", "일반인") else status,
-    "participation": "" if participation == "선택 안 함" else participation,
-}
-tab_all, tab_rec, tab_closing, tab_fav, tab_analytics, tab_help = st.tabs(["전체 공모전", "맞춤 추천", "마감 임박", "즐겨찾기", "현황 분석", "이용 안내"])
-
-def filter_items(data, apply_fit=False):
-    out = []
-    for x in data:
-        haystack = normalize_text(" ".join(str(x.get(k, "")) for k in ("title", "host", "organizer", "description", "category_raw")))
-        if q and normalize_text(q) not in haystack:
-            continue
-        if f_cats and not set(f_cats).intersection(x.get("categories", [])):
-            continue
-        if f_majors and not set(f_majors).intersection(x.get("major_tags", [])):
-            continue
-        if f_regions:
-            region_match = any((r == "온라인" and x.get("online") is True) or x.get("location") == r for r in f_regions)
-            region_known = bool(x.get("location")) or x.get("online") is not None
-            if not region_match and (region_known or not include_unknown):
-                continue
-        if f_aud and not set(f_aud).intersection(x.get("audience_tags", [])) and (x.get("eligibility_raw") or not include_unknown):
-            continue
-        if f_part and not set(f_part).intersection((x.get("participation") or "").split("/")) and (x.get("participation") or not include_unknown):
-            continue
-        if f_state:
-            start = safe_date(x.get("start_date"))
-            end = safe_date(x.get("deadline"))
-            states = set()
-            if start and start > now:
-                states.add("접수 예정")
-            if (not start or start <= now) and (not end or end >= now):
-                states.add("접수 중")
-            if not set(f_state).intersection(states):
-                continue
-        parsed_deadline = safe_date(x.get("deadline"))
-        if parsed_deadline and (parsed_deadline - now).days > max_days:
-            continue
-        if prize_only and x.get("total_prize_won") is None:
-            continue
-        if not include_unknown and (not x.get("deadline") or not x.get("eligibility_raw")):
-            continue
-        has_profile = any([profile["major"], interests, profile["location"], profile["status"], profile["participation"]])
-        if apply_fit and has_profile:
-            points, _, eligible = score(x, profile)
-            if not eligible or points < st.session_state.get("recommendation_min_score", 75):
-                continue
-        out.append(x)
-    return out
-
-def render_list(data, recommendation=False, namespace="list"):
-    rows = []
-    for x in data:
-        points, why, eligible = score(x, profile)
-        if recommendation and (not eligible or not any([profile["major"], interests, profile["location"], profile["status"], profile["participation"]])):
-            continue
-        if recommendation and points < st.session_state.get("recommendation_min_score", 75):
-            continue
-        rows.append((x, points, why))
-    if sort == "마감 임박 순":
-        rows.sort(key=lambda r: r[0].get("deadline") or "9999")
-    elif sort == "신규 등록 순":
-        rows.sort(key=lambda r: r[0].get("first_seen") or "", reverse=True)
-    elif sort == "최고 상금 높은 순":
-        rows.sort(key=lambda r: r[0].get("top_prize_won") or -1, reverse=True)
-    elif sort == "총상금 높은 순":
-        rows.sort(key=lambda r: r[0].get("total_prize_won") or -1, reverse=True)
-    elif sort == "공모전 제목 순":
-        rows.sort(key=lambda r: r[0].get("title", ""))
+@st.fragment(run_every="1s" if running or remaining or pending is not None else None)
+def refresh_control():
+    busy,seconds,current=feed.status()
+    if pending is not None and pending.done():
+        st.rerun()
+    if (busy or seconds) and current is not None and pending is None and current is not state.get("last_job"):
+        state.pending=current
+        st.rerun()
+    if (running or remaining) and not busy and not seconds and pending is None:
+        st.rerun()
+    left,right=st.columns([1,3])
+    if left.button("새로운 공고 확인",type="primary",use_container_width=True,
+                   disabled=bool(busy or seconds or pending is not None),key="check_new"):
+        state.pending=feed.request()
+        state.pop("result",None)
+        st.rerun()
+    if busy or pending is not None:
+        right.info("새로운 공고를 확인하고 있어요. 검색은 계속 이용할 수 있습니다.")
+    elif seconds:
+        right.info(f"다음 확인까지 {seconds}초 남았습니다.")
     else:
-        rows.sort(key=lambda r: r[1], reverse=True)
-    st.caption(f"검색 결과 {len(rows)}건")
-    if not rows:
-        if recommendation:
-            st.info("현재 조건과 최소 적합도를 충족하는 공모전이 없습니다. 최소 적합도를 낮추거나 왼쪽의 ‘내 조건에 맞는 공모전만 보기’를 끄면 전체 목록을 볼 수 있습니다.")
-        else:
-            st.info("조건에 맞는 공모전이 없습니다. 전공·지역 필터를 줄이거나 정보 부족 공모전 포함을 켜 보세요.")
-        return
-    for i in range(0, len(rows), 3):
-        cols = st.columns(3)
-        for col, (item, points, why) in zip(cols, rows[i:i + 3]):
-            with col:
-                render_card(
-                    item,
-                    item["id"] in st.session_state.get("favorites", []),
-                    points if recommendation else None,
-                    why if recommendation else None,
-                    key=namespace + item["id"],
-                )
+        right.caption("수집 완료 후 1분이 지나면 다시 확인할 수 있습니다.")
 
-has_profile = any([profile["major"], interests, profile["location"], profile["status"], profile["participation"]])
+refresh_control()
+st.caption("저장 데이터 기준 "+(payload.get("updated_at") or "정보 없음")[:16].replace("T"," ")+
+           " KST  ·  마지막 확인 "+(feed.checked or "아직 확인 전"))
+if pending is None and "result" in state:
+    count,notices=state.result
+    if count:
+        st.success(f"새 공모전 {count}건을 찾았습니다. ‘새 공고’ 탭에서 확인하세요.")
+    elif not notices:
+        st.info("새로 업데이트된 공고가 없습니다.")
+
+def reset():
+    for page_key in ("all_page","closing_page","new_page","favorites_page"):
+        state.pop(page_key,None)
+    for key in ("search","cats","majors","regions","aud","modes","phase","period","prizes","sort","sources"):
+        state.pop(key,None)
+
+q=st.text_input("통합 검색",placeholder="공모전 제목, 주최 기관, 분야 또는 키워드",key="search",label_visibility="collapsed")
+cats=st.multiselect("관심 분야",CATEGORIES,placeholder="전체 분야 · 여러 개 선택 가능",key="cats")
+with st.sidebar:
+    st.header("탐색 필터")
+    st.caption("같은 항목에서는 하나만 맞아도 됩니다. 다른 항목은 모두 충족해야 합니다.")
+    st.button("필터 초기화",on_click=reset,use_container_width=True)
+    def choose(label,values,key):
+        return st.multiselect(label,values,placeholder="전체",key=key)
+    majors=choose("관련 전공",[m for m in MAJORS if m not in ("기타","전공 무관")],"majors")
+    regions=choose("개최 지역 / 온라인 접수",REGIONS,"regions")
+    aud=choose("참가 대상",["대학생","휴학생","대학원생","일반인","청소년","어린이","제한 없음"],"aud")
+    modes=choose("참가 방식",["개인","팀"],"modes")
+    phase=choose("접수 상태",["접수 중","접수 예정","시작일 미확인"],"phase")
+    sources=choose("출처",["콘테스트코리아","위비티"],"sources")
+    period=st.selectbox("마감까지 남은 기간",[None,3,7,14,30,60,90],format_func=lambda n:f"{n}일 이내" if n else "전체",key="period")
+    prizes=st.checkbox("상금 금액이 있는 공고만",key="prizes")
+    st.caption("선택한 항목의 정보가 없으면 결과에서 제외됩니다. 온라인 접수는 현장 참석이 필요할 수 있습니다.")
+sort=st.selectbox("정렬",["신규 등록 순","마감 임박 순","최고 상금 높은 순","총상금 높은 순","공모전 제목 순"],key="sort")
+
+def matches(x):
+    end=safe_date(x.get("deadline"))
+    status=phase_label(x)
+    audience=set(x["audience_tags"])
+    if "제한 없음" in audience:
+        audience.update(aud)
+    fields=[(cats,x["categories"]),(majors,x["major_tags"]),(aud,audience),
+            (regions,[x["location"],"온라인" if x["online"] else ""]),
+            (modes,x["participation"].split("/")),(phase,[status]),(sources,x.get("source",[]))]
+    if any(selected and set(selected).isdisjoint(values) for selected,values in fields):
+        return False
+    if period and (not end or (end-now).days>period):
+        return False
+    if prizes and not (x.get("total_prize_won") or x.get("top_prize_won")):
+        return False
+    searchable=[x.get(k) or "" for k in ("title","host","organizer")]+x["categories"]+x["keywords"]
+    if q.strip().lower() in ("ai","it","esg"):
+        return any(q.strip().lower() in c.lower() for c in x["categories"])
+    return not q or any(normalize_text(q) in normalize_text(t) for t in searchable)
+
+filtered=[x for x in items if matches(x)]
+fresh=state.get("fresh",set())
+st.caption(f"조건에 맞는 공고 {len(filtered)}건 / 전체 {len(items)}건  ·  접수 중 {len(active)}건 및 7일 이내 마감 {len(closing)}건은 전체 기준")
+tab_all,tab_new,tab_closing,tab_fav,tab_analytics,tab_help=st.tabs(["전체 공모전",f"새 공고 {len(fresh)}","마감 임박","즐겨찾기","현황 분석","이용 안내"])
+
+def render_list(data,namespace):
+    signature=tuple(x["id"] for x in data)+(sort,)
+    if state.get(namespace+"_signature")!=signature:
+        state[namespace+"_signature"]=signature
+        state.pop(namespace+"_page",None)
+    rows=list(data)
+    if sort=="마감 임박 순" or namespace=="closing":
+        rows.sort(key=lambda x:x.get("deadline") or "9999")
+    elif sort=="공모전 제목 순":
+        rows.sort(key=lambda x:x["title"])
+    else:
+        key={"최고 상금 높은 순":"top_prize_won","총상금 높은 순":"total_prize_won"}.get(sort,"first_seen")
+        rows.sort(key=lambda x:x.get(key) or ("" if key=="first_seen" else 0),reverse=True)
+    if not rows:
+        st.info({"new":"최근 확인한 새 공고가 없습니다.","favorites":"공고 아래의 ☆를 눌러 저장하세요.","closing":"현재 조건에서 일주일 이내에 마감하는 공고가 없습니다."}.get(namespace,"조건에 맞는 공고가 없습니다. 필터 초기화를 눌러 다시 찾아보세요."))
+        return
+    if len(rows)>24:
+        page=st.selectbox("페이지",range(1,(len(rows)+23)//24+1),key=namespace+"_page")
+        rows=rows[(page-1)*24:page*24]
+    for i in range(0,len(rows),3):
+        for col,x in zip(st.columns(3),rows[i:i+3]):
+            with col:
+                why=[]
+                if namespace in ("all","closing"):
+                    for selection,values in [(cats,x["categories"]),(majors,x["major_tags"]),(aud,x["audience_tags"]),(modes,x["participation"].split("/")),(regions,[x["location"],"온라인" if x["online"] else ""])]:
+                        why.extend(v for v in selection if v in values)
+                    if aud and "제한 없음" in x["audience_tags"] and "제한 없음" not in why:
+                        why.append("참가 대상 제한 없음")
+                render_card(x,x["id"] in state.get("favorites",[]),x["id"] in fresh,why,key=namespace+x["id"])
+
 with tab_all:
-    render_list(filter_items(items, apply_fit=st.session_state.get("fit_only", True)), recommendation=st.session_state.get("fit_only", True) and has_profile, namespace="all")
-with tab_rec:
-    st.caption(f"설정한 기준({st.session_state.get('recommendation_min_score', 75)}점) 이상인 공모전만 표시합니다. 전체 목록은 왼쪽의 기준 적용을 끄면 볼 수 있습니다.")
-    st.caption("적합도는 입력 조건과 공모전 특성의 일치 정도이며 수상 확률이 아닙니다. 자격 미제공 항목은 주최기관 공고에서 확인하세요.")
-    if not any([profile["major"], interests, profile["location"], profile["status"], profile["participation"]]):
-        st.info("왼쪽에서 전공이나 관심 분야를 입력하면 추천 결과를 볼 수 있습니다.")
-    render_list(filter_items(items), True, "recommend")
+    render_list(filtered,"all")
+with tab_new:
+    st.caption("마지막으로 버튼을 눌렀을 때 새로 확인한 공고입니다. 검색 조건과 관계없이 표시합니다.")
+    render_list([x for x in items if x["id"] in fresh],"new")
 with tab_closing:
-    render_list([x for x in filter_items(items, apply_fit=st.session_state.get("fit_only", True)) if x in closing], recommendation=st.session_state.get("fit_only", True) and has_profile, namespace="closing")
+    render_list([x for x in filtered if x in closing],"closing")
 with tab_fav:
     favorites = set(st.session_state.get("favorites", []))
     render_list([x for x in items if x["id"] in favorites], namespace="favorites")
@@ -238,16 +266,17 @@ with tab_fav:
             st.error("올바른 즐겨찾기 JSON 파일을 선택해 주세요.")
 with tab_analytics:
     scope = st.radio("분석 범위", ["전체 데이터", "현재 필터 결과"], horizontal=True)
-    show_analytics(filter_items(items) if scope == "현재 필터 결과" else items)
+    st.caption("현재 저장된 수집 데이터 기준입니다. 전체 공모전 시장 통계가 아니며, 자동 분류·지역 추정은 원문과 다를 수 있습니다.")
+    show_analytics(filtered if scope == "현재 필터 결과" else items)
 with tab_help:
-    st.markdown("""### 이용 안내
-- 공모전 정보는 수집 대상 사이트의 원문을 바탕으로 합니다. 신청 전에 주최기관의 공식 공고를 확인하세요.
-- 공식 공고 링크를 확인하지 못하면 출처 사이트 상세페이지를 안내합니다.
-- 관심 분야와 전공 태그는 자동 추론이며 참가 자격을 뜻하지 않습니다.
-- 데이터는 GitHub Actions가 저장소 JSON을 갱신한 뒤 업데이트됩니다. 예약은 지연될 수 있습니다.
-- 즐겨찾기는 로그인 없이 세션에 유지되며 재접속 시 사라질 수 있습니다. 내려받기 기능을 이용하세요.
-- 분석은 현재 수집된 공모전의 분포이며 시장 전체 통계가 아닙니다.
-""")
-    if st.button("최신 저장 데이터 다시 불러오기"):
-        st.session_state.data_cache = _read_latest()
-        st.rerun()
+    st.markdown("""### 공고 찾기
+1. 처음에는 마감일이 지나지 않았거나 마감일을 알 수 없는 모든 공고가 표시됩니다. 아래 페이지 선택으로 다른 공고를 볼 수 있습니다.
+2. 관심 분야에서 AI를 선택하면 제목에 AI·인공지능·머신러닝·딥러닝 단서가 있는 공고만 남습니다. 여러 분야를 고르면 그중 하나 이상이 포함됩니다.
+3. 왼쪽에서 참가 대상이나 지역을 추가하면 결과가 더 좁아집니다. 분야는 공고 제목과 모집 분야를 기준으로 분류하며 불분명하면 분류 확인 필요로 표시합니다. 전공은 제목을 바탕으로 추정합니다. 참가 가능 여부와 마감 시각은 원문에서 확인하세요.
+4. 포스터를 누르면 크게 볼 수 있습니다. 이미지가 없으면 파스텔 배경이 표시됩니다. 별표로 저장한 공고는 재접속 전에 JSON으로 내려받으세요.
+
+### 새로운 공고 확인
+버튼을 누르면 새로운 공고를 확인합니다. 첫 방문 또는 지난 확인 이후 처음 발견한 공고는 새 공고 탭에 표시됩니다. 같은 서버에서는 확인 종료 후 60초간 버튼이 잠기고 남은 초가 표시됩니다.
+
+### 현황 분석
+전체와 필터 결과를 비교할 수 있습니다. 분야는 대표 키워드 하나를 기준으로 집계합니다. 수집한 공고만 반영되므로 전체 시장을 대표하지 않습니다.""")

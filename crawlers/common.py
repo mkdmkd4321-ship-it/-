@@ -14,6 +14,7 @@ KST = ZoneInfo("Asia/Seoul")
 
 class PoliteSession:
     def __init__(self, delay: float = 1.25, timeout: int = 15):
+        self.blocked=False
         self.session = requests.Session()
         self.session.headers.update({"User-Agent": UA, "Accept-Language": "ko-KR,ko;q=0.9,en;q=0.5"})
         self.delay, self.timeout, self.last = delay, timeout, 0.0
@@ -39,7 +40,7 @@ class PoliteSession:
         return self.robots[root].can_fetch(UA, url)
 
     def get(self, url: str) -> requests.Response | None:
-        if not self.allowed(url):
+        if self.blocked or not self.allowed(url):
             LOG.info("robots policy disallows URL: %s", url); return None
         wait = self.delay - (time.monotonic() - self.last)
         if wait > 0: time.sleep(wait)
@@ -47,6 +48,7 @@ class PoliteSession:
             try:
                 r = self.session.get(url, timeout=self.timeout); self.last = time.monotonic()
                 if r.status_code in (403, 429):
+                    self.blocked=True
                     LOG.warning("Access restricted (%s); stopping source: %s", r.status_code, url); return None
                 r.raise_for_status(); return r
             except requests.RequestException as exc:
